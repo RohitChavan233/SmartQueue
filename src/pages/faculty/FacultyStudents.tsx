@@ -1,15 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { Ticket, ShieldAlert } from "lucide-react";
 
+type FacultyBooking = Tables<"bookings"> & {
+  student_name: string;
+  queue_title: string;
+};
+
 export default function FacultyStudents() {
   const { user } = useAuth();
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<FacultyBooking[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user) return;
     const { data: myQueues } = await supabase.from("queues").select("id, title").eq("faculty_id", user.id);
     const qIds = myQueues?.map(q => q.id) || [];
@@ -17,7 +23,7 @@ export default function FacultyStudents() {
     const { data } = await supabase.from("bookings").select("*").in("queue_id", qIds).in("status", ["waiting", "in_progress"]).order("position");
 
     const studentIds = [...new Set((data || []).map(b => b.student_id))];
-    let profileMap: Record<string, any> = {};
+    const profileMap: Record<string, Tables<"profiles">> = {};
     if (studentIds.length > 0) {
       const { data: profiles } = await supabase.from("profiles").select("*").in("user_id", studentIds);
       profiles?.forEach(p => { profileMap[p.user_id] = p; });
@@ -25,19 +31,23 @@ export default function FacultyStudents() {
     const queueMap: Record<string, string> = {};
     myQueues?.forEach(q => { queueMap[q.id] = q.title; });
 
-    setBookings((data || []).map(b => ({ ...b, student_name: profileMap[b.student_id]?.full_name || "Unknown", queue_title: queueMap[b.queue_id] })));
+    setBookings((data || []).map(b => ({ ...b, student_name: profileMap[b.student_id]?.full_name || "Unknown", queue_title: queueMap[b.queue_id] || "" })));
     setLoading(false);
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchData();
     if (!user) return;
     const channel = supabase.channel("faculty-bookings").on("postgres_changes", { event: "*", schema: "public", table: "bookings" }, () => fetchData()).subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [user]);
+  }, [user, fetchData]);
 
   const updateStatus = async (id: string, status: string, studentId?: string) => {
-    await supabase.from("bookings").update({ status }).eq("id", id);
+    const { error } = await supabase.from("bookings").update({ status }).eq("id", id);
+    if (error) {
+      toast.error("Failed to update status: " + error.message);
+      return;
+    }
 
     // Send notification to student
     if (studentId) {
@@ -45,10 +55,15 @@ export default function FacultyStudents() {
                   status === "completed" ? "✅ Your appointment is completed" :
                   status === "no_show" ? "❌ You were marked as no-show. You can rejoin from My Bookings." : "";
       if (msg) {
-        await supabase.from("notifications").insert({
-          user_id: studentId, title: status === "in_progress" ? "Your Turn!" : status === "completed" ? "Completed" : "No Show",
-          message: msg, type: status === "in_progress" ? "alert" : "info",
+        const { error: notifError } = await supabase.from("notifications").insert({
+          user_id: studentId,
+          title: status === "in_progress" ? "Your Turn!" : status === "completed" ? "Completed" : "No Show",
+          message: msg,
+          type: status === "in_progress" ? "warning" : status === "completed" ? "success" : "info",
         });
+        if (notifError) {
+          console.warn("Notification insert failed:", notifError.message);
+        }
       }
     }
 

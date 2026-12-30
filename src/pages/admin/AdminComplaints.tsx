@@ -1,15 +1,21 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 
+type ComplaintWithNames = Tables<"complaints"> & {
+  student_name?: string;
+  faculty_name?: string;
+};
+
 export default function AdminComplaints() {
-  const [complaints, setComplaints] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<ComplaintWithNames[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchData = async () => {
     const { data } = await supabase.from("complaints").select("*").order("created_at", { ascending: false });
     const userIds = [...new Set((data || []).flatMap(c => [c.student_id, c.faculty_id]))];
-    let profileMap: Record<string, string> = {};
+    const profileMap: Record<string, string> = {};
     if (userIds.length > 0) {
       const { data: profiles } = await supabase.from("profiles").select("user_id, full_name").in("user_id", userIds);
       profiles?.forEach(p => { profileMap[p.user_id] = p.full_name || "Unknown"; });
@@ -21,9 +27,9 @@ export default function AdminComplaints() {
   useEffect(() => { fetchData(); }, []);
 
   const updateStatus = async (id: string, status: string) => {
-    await supabase.from("complaints").update({ status }).eq("id", id);
-    toast.success(`Complaint marked as ${status}`);
-    fetchData();
+    const { error } = await supabase.from("complaints").update({ status }).eq("id", id);
+    if (error) toast.error("Failed to update complaint: " + error.message);
+    else { toast.success(`Complaint marked as ${status}`); fetchData(); }
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" /></div>;

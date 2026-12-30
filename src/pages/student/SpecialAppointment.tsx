@@ -1,22 +1,22 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 
+type FacultyOption = { id: string; name: string | null; department: string | null };
+type AppointmentWithFaculty = Tables<"special_appointments"> & { faculty_name?: string };
+
 export default function SpecialAppointment() {
   const { user } = useAuth();
-  const [faculty, setFaculty] = useState<any[]>([]);
-  const [appointments, setAppointments] = useState<any[]>([]);
+  const [faculty, setFaculty] = useState<FacultyOption[]>([]);
+  const [appointments, setAppointments] = useState<AppointmentWithFaculty[]>([]);
   const [form, setForm] = useState({ faculty_id: "", reason: "", description: "", preferred_date: "", preferred_time: "" });
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchData();
-  }, [user]);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user) return;
     // Get faculty list from queues
     const { data: queues } = await supabase.from("queues").select("faculty_id");
@@ -34,14 +34,18 @@ export default function SpecialAppointment() {
     
     // Enrich with faculty names
     const apptFacultyIds = [...new Set((appts || []).map((a) => a.faculty_id))];
-    let facMap: Record<string, string> = {};
+    const facMap: Record<string, string> = {};
     if (apptFacultyIds.length > 0) {
       const { data: fp } = await supabase.from("profiles").select("user_id, full_name").in("user_id", apptFacultyIds);
       fp?.forEach((p) => { facMap[p.user_id] = p.full_name || ""; });
     }
     setAppointments((appts || []).map((a) => ({ ...a, faculty_name: facMap[a.faculty_id] })));
     setLoading(false);
-  };
+  }, [user]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 export function ThemeToggle() {
   const [dark, setDark] = useState(() => {
     if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("theme");
+      if (saved) return saved === "dark";
       return document.documentElement.classList.contains("dark");
     }
     return false;
@@ -17,13 +19,6 @@ export function ThemeToggle() {
       localStorage.setItem("theme", "light");
     }
   }, [dark]);
-
-  useEffect(() => {
-    const saved = localStorage.getItem("theme");
-    if (saved === "dark") {
-      setDark(true);
-    }
-  }, []);
 
   return (
     <button

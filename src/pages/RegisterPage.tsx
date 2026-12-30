@@ -6,7 +6,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 
 export default function RegisterPage() {
-  const { user, loading } = useAuth();
+  const { user, role, loading } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,7 +21,11 @@ export default function RegisterPage() {
     );
   }
 
-  if (user) return <Navigate to="/student" replace />;
+  if (user && role) {
+    if (role === "super_admin") return <Navigate to="/admin" replace />;
+    if (role === "admin_faculty") return <Navigate to="/faculty" replace />;
+    return <Navigate to="/student" replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,9 +1,16 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
+import { format } from "date-fns";
 import { CalendarClock, MapPin, Clock, ShieldAlert } from "lucide-react";
+
+type QueueRow = Tables<"queues">;
+type ProfileRow = Tables<"profiles">;
+type AnnouncementRow = Tables<"announcements">;
+type QueueWithFaculty = QueueRow & { faculty_profile?: ProfileRow };
 
 const PRIORITY_OPTIONS = [
   { value: "normal", label: "Normal", color: "bg-secondary text-foreground" },
@@ -18,8 +25,8 @@ function generateToken(queueTitle: string, position: number): string {
 
 export default function BookQueue() {
   const { user } = useAuth();
-  const [queues, setQueues] = useState<any[]>([]);
-  const [selectedQueue, setSelectedQueue] = useState<any>(null);
+  const [queues, setQueues] = useState<QueueWithFaculty[]>([]);
+  const [selectedQueue, setSelectedQueue] = useState<QueueWithFaculty | null>(null);
   const [selectedSlot, setSelectedSlot] = useState("");
   const [priority, setPriority] = useState("normal");
   const [booking, setBooking] = useState(false);
@@ -29,10 +36,15 @@ export default function BookQueue() {
   useEffect(() => { fetchQueues(); }, []);
 
   const fetchQueues = async () => {
-    const today = new Date().toISOString().split("T")[0];
-    const { data } = await supabase.from("queues").select("*").eq("status", "active").gte("date", today).order("date");
+    const today = format(new Date(), "yyyy-MM-dd");
+    const { data, error } = await supabase.from("queues").select("*").eq("status", "active").gte("date", today).order("date");
+    if (error) {
+      toast.error("Failed to load queues");
+      setLoading(false);
+      return;
+    }
     const facultyIds = [...new Set((data || []).map(q => q.faculty_id))];
-    let profilesMap: Record<string, any> = {};
+    const profilesMap: Record<string, ProfileRow> = {};
     if (facultyIds.length > 0) {
       const { data: profiles } = await supabase.from("profiles").select("*").in("user_id", facultyIds);
       profiles?.forEach(p => { profilesMap[p.user_id] = p; });
@@ -41,19 +53,26 @@ export default function BookQueue() {
     setLoading(false);
   };
 
-  const generateSlots = (queue: any) => {
+  const generateSlots = (queue: QueueRow) => {
     const slots: string[] = [];
     const [startH, startM] = queue.start_time.split(":").map(Number);
     const [endH, endM] = queue.end_time.split(":").map(Number);
     const startMin = startH * 60 + startM;
     const endMin = endH * 60 + endM;
+    const now = new Date();
+    const todayStr = format(now, "yyyy-MM-dd");
+    const currentMin = now.getHours() * 60 + now.getMinutes();
+
     for (let t = startMin; t + queue.slot_duration_minutes <= endMin; t += queue.slot_duration_minutes) {
+      if (queue.date === todayStr && t + queue.slot_duration_minutes <= currentMin) {
+        continue;
+      }
       slots.push(`${Math.floor(t / 60).toString().padStart(2, "0")}:${(t % 60).toString().padStart(2, "0")}:00`);
     }
     return slots;
   };
 
-  const fetchSlotCounts = async (queue: any) => {
+  const fetchSlotCounts = async (queue: QueueRow) => {
     const slots = generateSlots(queue);
     const { data } = await supabase.from("bookings").select("slot_time").eq("queue_id", queue.id).eq("slot_date", queue.date).neq("status", "cancelled");
     const counts: Record<string, number> = {};
@@ -62,7 +81,7 @@ export default function BookQueue() {
     setSlotCounts(counts);
   };
 
-  const selectQueue = (q: any) => {
+  const selectQueue = (q: QueueWithFaculty) => {
     setSelectedQueue(q);
     setSelectedSlot("");
     setPriority("normal");
@@ -72,30 +91,73 @@ export default function BookQueue() {
   const handleBook = async () => {
     if (!user || !selectedQueue || !selectedSlot) return;
     setBooking(true);
-    const { count } = await supabase.from("bookings").select("*", { count: "exact", head: true }).eq("queue_id", selectedQueue.id).eq("slot_date", selectedQueue.date).eq("slot_time", selectedSlot).neq("status", "cancelled");
-    const position = (count || 0) + 1;
-    const token = generateToken(selectedQueue.title, position);
+    try {
+      // Check if student already has an active booking in this slot
+      const { data: existing } = await supabase
+        .from("bookings")
+        .select("id")
+        .eq("queue_id", selectedQueue.id)
+        .eq("student_id", user.id)
+        .eq("slot_date", selectedQueue.date)
+        .eq("slot_time", selectedSlot)
+        .in("status", ["waiting", "in_progress"])
+        .maybeSingle();
 
-    // Priority: urgent/disabled get position 1 boost (simplified)
-    const finalPosition = priority !== "normal" ? Math.max(1, position - 1) : position;
+      if (existing) {
+        toast.error("You already have an active booking for this slot.");
+        return;
+      }
 
-    const { error } = await supabase.from("bookings").insert({
-      queue_id: selectedQueue.id, student_id: user.id, slot_time: selectedSlot,
-      slot_date: selectedQueue.date, position: finalPosition, priority_category: priority, token_number: token,
-    });
-    if (error) toast.error("Booking failed: " + error.message);
-    else {
-      toast.success(`Booked! Your token: ${token} 🎟️`);
+      const { count } = await supabase
+        .from("bookings")
+        .select("*", { count: "exact", head: true })
+        .eq("queue_id", selectedQueue.id)
+        .eq("slot_date", selectedQueue.date)
+        .eq("slot_time", selectedSlot)
+        .neq("status", "cancelled");
 
-      // Create notification
-      await supabase.from("notifications").insert({
-        user_id: user.id, title: "Booking Confirmed",
-        message: `Token ${token} — Position #${finalPosition} for ${selectedQueue.title}`, type: "booking",
+      const currentCount = count || 0;
+      if (currentCount >= selectedQueue.max_students_per_slot) {
+        toast.error("This time slot is now full. Please pick another slot.");
+        await fetchSlotCounts(selectedQueue);
+        return;
+      }
+
+      const position = currentCount + 1;
+      const token = generateToken(selectedQueue.title, position);
+
+      const { error } = await supabase.from("bookings").insert({
+        queue_id: selectedQueue.id,
+        student_id: user.id,
+        slot_time: selectedSlot,
+        slot_date: selectedQueue.date,
+        position,
+        priority_category: priority,
+        token_number: token,
       });
 
-      setSelectedQueue(null); setSelectedSlot(""); setPriority("normal");
+      if (error) {
+        toast.error("Booking failed: " + error.message);
+      } else {
+        toast.success(`Booked! Your token: ${token} 🎟️`);
+
+        const { error: notifError } = await supabase.from("notifications").insert({
+          user_id: user.id,
+          title: "Booking Confirmed",
+          message: `Token ${token} — Position #${position} for ${selectedQueue.title}`,
+          type: "success",
+        });
+        if (notifError) {
+          console.warn("Notification insert failed:", notifError.message);
+        }
+
+        setSelectedQueue(null);
+        setSelectedSlot("");
+        setPriority("normal");
+      }
+    } finally {
+      setBooking(false);
     }
-    setBooking(false);
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" /></div>;
@@ -174,7 +236,7 @@ export default function BookQueue() {
 }
 
 function AnnouncementsBanner() {
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   useEffect(() => {
     supabase.from("announcements").select("*").eq("active", true).order("created_at", { ascending: false }).limit(3)
       .then(({ data }) => setAnnouncements(data || []));

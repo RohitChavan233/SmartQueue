@@ -5,10 +5,14 @@ import { CalendarClock, ClipboardList, Clock, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 
+import type { Tables } from "@/integrations/supabase/types";
+
+type BookingWithQueue = Tables<"bookings"> & { queues: Tables<"queues"> | null };
+
 export default function StudentDashboard() {
   const { user } = useAuth();
   const [stats, setStats] = useState({ active: 0, completed: 0, upcoming: 0, special: 0 });
-  const [activeBookings, setActiveBookings] = useState<any[]>([]);
+  const [activeBookings, setActiveBookings] = useState<BookingWithQueue[]>([]);
 
   useEffect(() => {
     if (!user) return;

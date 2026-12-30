@@ -1,9 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
+import { format } from "date-fns";
 import { Clock, MapPin, RotateCcw, Ticket } from "lucide-react";
+
+type BookingWithQueue = Tables<"bookings"> & {
+  queues: Tables<"queues"> | null;
+};
+
+type NoShowBooking = Tables<"bookings"> & {
+  queues: Pick<Tables<"queues">, "title" | "slot_duration_minutes" | "max_students_per_slot"> | null;
+};
 
 function estimateWaitMinutes(position: number | null, slotDuration: number): number | null {
   if (!position || position <= 1) return null;
@@ -19,15 +29,15 @@ function formatWait(minutes: number): string {
 
 export default function MyBookings() {
   const { user } = useAuth();
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<BookingWithQueue[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from("bookings").select("*, queues(*)").eq("student_id", user.id).in("status", ["waiting", "in_progress"]).order("slot_date");
-    setBookings(data || []);
+    setBookings((data as BookingWithQueue[]) || []);
     setLoading(false);
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchBookings();
@@ -36,23 +46,12 @@ export default function MyBookings() {
       .on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `student_id=eq.${user.id}` }, () => fetchBookings())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [user]);
+  }, [user, fetchBookings]);
 
   const cancelBooking = async (id: string) => {
     const { error } = await supabase.from("bookings").update({ status: "cancelled" }).eq("id", id);
     if (error) toast.error("Failed to cancel");
     else { toast.success("Booking cancelled"); fetchBookings(); }
-  };
-
-  const rejoinQueue = async (b: any) => {
-    if (!user) return;
-    // Get new position at end of queue
-    const { count } = await supabase.from("bookings").select("*", { count: "exact", head: true })
-      .eq("queue_id", b.queue_id).eq("slot_date", b.slot_date).eq("slot_time", b.slot_time).neq("status", "cancelled");
-    const newPosition = (count || 0) + 1;
-    const { error } = await supabase.from("bookings").update({ status: "waiting", position: newPosition }).eq("id", b.id);
-    if (error) toast.error("Failed to rejoin");
-    else { toast.success(`Rejoined at position #${newPosition}`); fetchBookings(); }
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" /></div>;
@@ -129,19 +128,28 @@ export default function MyBookings() {
 }
 
 function NoShowRejoin({ userId, onRejoin }: { userId?: string; onRejoin: () => void }) {
-  const [noShows, setNoShows] = useState<any[]>([]);
+  const [noShows, setNoShows] = useState<NoShowBooking[]>([]);
   useEffect(() => {
     if (!userId) return;
-    supabase.from("bookings").select("*, queues(title, slot_duration_minutes)").eq("student_id", userId).eq("status", "no_show")
-      .gte("slot_date", new Date().toISOString().split("T")[0]).order("slot_date")
-      .then(({ data }) => setNoShows(data || []));
+    supabase.from("bookings").select("*, queues(title, slot_duration_minutes, max_students_per_slot)").eq("student_id", userId).eq("status", "no_show")
+      .gte("slot_date", format(new Date(), "yyyy-MM-dd")).order("slot_date")
+      .then(({ data }) => setNoShows((data as NoShowBooking[]) || []));
   }, [userId]);
 
-  const rejoin = async (b: any) => {
+  const rejoin = async (b: NoShowBooking) => {
     const { count } = await supabase.from("bookings").select("*", { count: "exact", head: true })
-      .eq("queue_id", b.queue_id).eq("slot_date", b.slot_date).eq("slot_time", b.slot_time).neq("status", "cancelled");
-    const newPos = (count || 0) + 1;
-    await supabase.from("bookings").update({ status: "waiting", position: newPos }).eq("id", b.id);
+      .eq("queue_id", b.queue_id).eq("slot_date", b.slot_date).eq("slot_time", b.slot_time).in("status", ["waiting", "in_progress"]);
+    const activeCount = count || 0;
+    if (b.queues?.max_students_per_slot && activeCount >= b.queues.max_students_per_slot) {
+      toast.error("This slot is currently full");
+      return;
+    }
+    const newPos = activeCount + 1;
+    const { error } = await supabase.from("bookings").update({ status: "waiting", position: newPos }).eq("id", b.id);
+    if (error) {
+      toast.error("Failed to rejoin: " + error.message);
+      return;
+    }
     toast.success(`Rejoined at position #${newPos}`);
     setNoShows(prev => prev.filter(x => x.id !== b.id));
     onRejoin();

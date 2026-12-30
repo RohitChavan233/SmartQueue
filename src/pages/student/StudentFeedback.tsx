@@ -5,9 +5,15 @@ import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { Star } from "lucide-react";
 
+import type { Tables } from "@/integrations/supabase/types";
+
+type CompletedBooking = Tables<"bookings"> & {
+  queues: Pick<Tables<"queues">, "title" | "faculty_id"> | null;
+};
+
 export default function StudentFeedback() {
   const { user } = useAuth();
-  const [completedBookings, setCompleted] = useState<any[]>([]);
+  const [completedBookings, setCompleted] = useState<CompletedBooking[]>([]);
   const [existingFeedback, setExisting] = useState<Set<string>>(new Set());
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [feedbackText, setFeedbackText] = useState<Record<string, string>>({});
@@ -18,7 +24,7 @@ export default function StudentFeedback() {
     if (!user) return;
     const fetch = async () => {
       const { data: bookings } = await supabase.from("bookings").select("*, queues(title, faculty_id)").eq("student_id", user.id).eq("status", "completed").order("updated_at", { ascending: false }).limit(20);
-      setCompleted(bookings || []);
+      setCompleted((bookings as CompletedBooking[]) || []);
 
       const { data: fb } = await supabase.from("feedback_ratings").select("booking_id").eq("student_id", user.id);
       setExisting(new Set((fb || []).map(f => f.booking_id)));
@@ -27,15 +33,17 @@ export default function StudentFeedback() {
     fetch();
   }, [user]);
 
-  const handleSubmit = async (booking: any) => {
+  const handleSubmit = async (booking: CompletedBooking) => {
     if (!user) return;
     const rating = ratings[booking.id];
     if (!rating) { toast.error("Please select a rating"); return; }
+    const facultyId = booking.queues?.faculty_id;
+    if (!facultyId) { toast.error("Unable to identify faculty for this booking"); return; }
     setSubmitting(booking.id);
     const { error } = await supabase.from("feedback_ratings").insert({
       booking_id: booking.id,
       student_id: user.id,
-      faculty_id: booking.queues?.faculty_id,
+      faculty_id: facultyId,
       rating,
       feedback: feedbackText[booking.id] || null,
     });

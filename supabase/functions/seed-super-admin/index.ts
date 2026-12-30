@@ -12,18 +12,33 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const expectedSecret = Deno.env.get("SEED_SECRET");
+    const providedSecret = req.headers.get("x-seed-secret");
+    if (!expectedSecret || providedSecret !== expectedSecret) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const SUPER_ADMIN_EMAIL = Deno.env.get("SUPER_ADMIN_EMAIL");
+    const SUPER_ADMIN_PASSWORD = Deno.env.get("SUPER_ADMIN_PASSWORD");
+    if (!SUPER_ADMIN_EMAIL || !SUPER_ADMIN_PASSWORD) {
+      return new Response(JSON.stringify({ error: "Missing SUPER_ADMIN_EMAIL or SUPER_ADMIN_PASSWORD" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    const SUPER_ADMIN_EMAIL = "admin@smartqueue.com";
-    const SUPER_ADMIN_PASSWORD = "SmartQueue@2024!";
-
     // Check if super admin already exists
-    const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers();
+    const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 });
     const existingAdmin = existingUsers?.users?.find(
-      (u: any) => u.email === SUPER_ADMIN_EMAIL
+      (u) => u.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
     );
 
     if (existingAdmin) {
@@ -33,7 +48,7 @@ Deno.serve(async (req) => {
         .select("*")
         .eq("user_id", existingAdmin.id)
         .eq("role", "super_admin")
-        .single();
+        .maybeSingle();
 
       if (!existingRole) {
         await supabaseAdmin
@@ -72,8 +87,9 @@ Deno.serve(async (req) => {
       JSON.stringify({ message: "Super admin created successfully", seeded: true }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (error) {
-    return new Response(JSON.stringify({ error: error.message }), {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return new Response(JSON.stringify({ error: message }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

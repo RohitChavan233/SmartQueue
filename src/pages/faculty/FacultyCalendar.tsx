@@ -8,11 +8,16 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { CalendarClock, MapPin, Users } from "lucide-react";
 
+import type { Tables } from "@/integrations/supabase/types";
+
+type QueueRow = Tables<"queues">;
+type CalendarBooking = Tables<"bookings"> & { queues: Pick<Tables<"queues">, "title"> | null };
+
 export default function FacultyCalendar() {
   const { user } = useAuth();
   const [date, setDate] = useState<Date | undefined>(new Date());
-  const [queues, setQueues] = useState<any[]>([]);
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [queues, setQueues] = useState<QueueRow[]>([]);
+  const [bookings, setBookings] = useState<CalendarBooking[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -24,7 +29,7 @@ export default function FacultyCalendar() {
       const qIds = (q || []).map(x => x.id);
       if (qIds.length > 0) {
         const { data: b } = await supabase.from("bookings").select("*, queues(title)").in("queue_id", qIds).order("slot_time");
-        setBookings(b || []);
+        setBookings((b as CalendarBooking[]) || []);
       }
       setLoading(false);
     };

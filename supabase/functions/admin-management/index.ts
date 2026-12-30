@@ -66,8 +66,16 @@ Deno.serve(async (req) => {
 
       if (createError) {
         if (createError.message.includes("already been registered")) {
-          const { data: listedUsers, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers();
-          const existingUser = listedUsers?.users?.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
+          const { data: existingProfile } = await supabaseAdmin
+            .from("profiles")
+            .select("user_id")
+            .eq("email", email)
+            .maybeSingle();
+
+          const { data: listedUsers, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 });
+          const existingUser = listedUsers?.users?.find(
+            (u) => u.id === existingProfile?.user_id || u.email?.toLowerCase() === email.toLowerCase()
+          );
 
           if (listUsersError || !existingUser) {
             return new Response(JSON.stringify({ error: "A user with this email address has already been registered" }), {
@@ -88,7 +96,7 @@ Deno.serve(async (req) => {
             });
           }
 
-          const roles = (existingRoles ?? []).map((item: any) => item.role);
+          const roles = (existingRoles ?? []).map((item: { role: string }) => item.role);
           if (roles.includes("super_admin")) {
             return new Response(JSON.stringify({ error: "Super admin account cannot be converted to faculty" }), {
               status: 400,
@@ -121,7 +129,6 @@ Deno.serve(async (req) => {
             .eq("user_id", existingUser.id);
 
           await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
-            password,
             user_metadata: { ...existingUser.user_metadata, full_name },
           });
 
@@ -171,7 +178,7 @@ Deno.serve(async (req) => {
         });
       }
 
-      const userIds = facultyRoles.map((item: any) => item.user_id);
+      const userIds = facultyRoles.map((item: { user_id: string }) => item.user_id);
       const { data: profiles } = await supabaseAdmin
         .from("profiles")
         .select("user_id, full_name, email, department")
@@ -202,7 +209,7 @@ Deno.serve(async (req) => {
         });
       }
 
-      const targetRoleList = (targetRoles ?? []).map((item: any) => item.role);
+      const targetRoleList = (targetRoles ?? []).map((item: { role: string }) => item.role);
       if (!targetRoleList.includes("admin_faculty")) {
         return new Response(JSON.stringify({ error: "Faculty account not found" }), {
           status: 404,
@@ -234,8 +241,9 @@ Deno.serve(async (req) => {
       status: 400,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
-  } catch (error) {
-    return new Response(JSON.stringify({ error: error.message }), {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return new Response(JSON.stringify({ error: message }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

@@ -1,25 +1,28 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { Megaphone, Plus, Trash2 } from "lucide-react";
 
+type AnnouncementRow = Tables<"announcements">;
+
 export default function FacultyAnnouncements() {
   const { user } = useAuth();
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const fetch = async () => {
+  const fetchAnnouncements = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from("announcements").select("*").eq("faculty_id", user.id).order("created_at", { ascending: false });
     setAnnouncements(data || []);
-  };
+  }, [user]);
 
-  useEffect(() => { fetch(); }, [user]);
+  useEffect(() => { fetchAnnouncements(); }, [fetchAnnouncements]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,18 +30,20 @@ export default function FacultyAnnouncements() {
     setSubmitting(true);
     const { error } = await supabase.from("announcements").insert({ faculty_id: user.id, title, message });
     if (error) toast.error(error.message);
-    else { toast.success("Announcement posted! 📢"); setTitle(""); setMessage(""); setShowForm(false); fetch(); }
+    else { toast.success("Announcement posted! 📢"); setTitle(""); setMessage(""); setShowForm(false); fetchAnnouncements(); }
     setSubmitting(false);
   };
 
   const handleDelete = async (id: string) => {
-    await supabase.from("announcements").delete().eq("id", id);
-    toast.success("Deleted"); fetch();
+    const { error } = await supabase.from("announcements").delete().eq("id", id);
+    if (error) toast.error("Failed to delete announcement");
+    else { toast.success("Deleted"); fetchAnnouncements(); }
   };
 
-  const toggleActive = async (id: string, active: boolean) => {
-    await supabase.from("announcements").update({ active: !active }).eq("id", id);
-    fetch();
+  const toggleActive = async (id: string, active: boolean | null) => {
+    const { error } = await supabase.from("announcements").update({ active: !active }).eq("id", id);
+    if (error) toast.error("Failed to update announcement");
+    else fetchAnnouncements();
   };
 
   return (

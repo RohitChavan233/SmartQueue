@@ -1,32 +1,35 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
+type SpecialRequestWithStudent = Tables<"special_appointments"> & { student_name?: string };
+
 export default function FacultySpecialRequests() {
   const { user } = useAuth();
-  const [requests, setRequests] = useState<any[]>([]);
+  const [requests, setRequests] = useState<SpecialRequestWithStudent[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from("special_appointments").select("*").eq("faculty_id", user.id).order("created_at", { ascending: false });
     const studentIds = [...new Set((data || []).map(r => r.student_id))];
-    let profileMap: Record<string, string> = {};
+    const profileMap: Record<string, string> = {};
     if (studentIds.length > 0) {
       const { data: profiles } = await supabase.from("profiles").select("user_id, full_name").in("user_id", studentIds);
       profiles?.forEach(p => { profileMap[p.user_id] = p.full_name || "Unknown"; });
     }
     setRequests((data || []).map(r => ({ ...r, student_name: profileMap[r.student_id] })));
     setLoading(false);
-  };
+  }, [user]);
 
-  useEffect(() => { fetchData(); }, [user]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleAction = async (id: string, status: string, notes?: string) => {
-    await supabase.from("special_appointments").update({ status, faculty_notes: notes }).eq("id", id);
-    toast.success(`Request ${status}`);
-    fetchData();
+    const { error } = await supabase.from("special_appointments").update({ status, faculty_notes: notes }).eq("id", id);
+    if (error) toast.error("Failed to update request: " + error.message);
+    else { toast.success(`Request ${status}`); fetchData(); }
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" /></div>;

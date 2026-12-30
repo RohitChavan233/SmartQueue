@@ -1,19 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
+type ComplaintRow = Tables<"complaints">;
+type FacultyOption = { id: string; name: string | null };
+
 export default function StudentComplaints() {
   const { user } = useAuth();
-  const [complaints, setComplaints] = useState<any[]>([]);
-  const [faculty, setFaculty] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<ComplaintRow[]>([]);
+  const [faculty, setFaculty] = useState<FacultyOption[]>([]);
   const [form, setForm] = useState({ faculty_id: "", subject: "", description: "" });
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { fetchData(); }, [user]);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user) return;
     const { data: queues } = await supabase.from("queues").select("faculty_id");
     const facultyIds = [...new Set((queues || []).map((q) => q.faculty_id))];
@@ -25,7 +27,9 @@ export default function StudentComplaints() {
     const { data } = await supabase.from("complaints").select("*").eq("student_id", user.id).order("created_at", { ascending: false });
     setComplaints(data || []);
     setLoading(false);
-  };
+  }, [user]);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

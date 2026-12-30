@@ -1,31 +1,41 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { Plus, Trash2, Pause, Play } from "lucide-react";
 
+type QueueRow = Tables<"queues">;
+
 export default function ManageQueues() {
   const { user } = useAuth();
-  const [queues, setQueues] = useState<any[]>([]);
+  const [queues, setQueues] = useState<QueueRow[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", location: "", date: "", start_time: "", end_time: "", slot_duration_minutes: 15, max_students_per_slot: 1 });
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchQueues = async () => {
+  const fetchQueues = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from("queues").select("*").eq("faculty_id", user.id).order("date", { ascending: false });
     setQueues(data || []);
-  };
+  }, [user]);
 
-  useEffect(() => { fetchQueues(); }, [user]);
+  useEffect(() => { fetchQueues(); }, [fetchQueues]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (form.end_time <= form.start_time) {
+      toast.error("End time must be after start time");
+      return;
+    }
     setSubmitting(true);
     const { error } = await supabase.from("queues").insert({
-      ...form, faculty_id: user.id, start_time: form.start_time + ":00", end_time: form.end_time + ":00",
+      ...form,
+      faculty_id: user.id,
+      start_time: form.start_time + ":00",
+      end_time: form.end_time + ":00",
     });
     if (error) toast.error(error.message);
     else { toast.success("Queue created! 🎉"); setShowForm(false); setForm({ title: "", description: "", location: "", date: "", start_time: "", end_time: "", slot_duration_minutes: 15, max_students_per_slot: 1 }); fetchQueues(); }
@@ -34,14 +44,15 @@ export default function ManageQueues() {
 
   const toggleStatus = async (id: string, current: string) => {
     const next = current === "active" ? "paused" : "active";
-    await supabase.from("queues").update({ status: next }).eq("id", id);
-    fetchQueues();
+    const { error } = await supabase.from("queues").update({ status: next }).eq("id", id);
+    if (error) toast.error("Failed to update queue status");
+    else fetchQueues();
   };
 
   const deleteQueue = async (id: string) => {
-    await supabase.from("queues").delete().eq("id", id);
-    toast.success("Queue deleted");
-    fetchQueues();
+    const { error } = await supabase.from("queues").delete().eq("id", id);
+    if (error) toast.error("Failed to delete queue: " + error.message);
+    else { toast.success("Queue deleted"); fetchQueues(); }
   };
 
   return (
@@ -64,8 +75,8 @@ export default function ManageQueues() {
               <div><label className="mb-1.5 block text-sm font-medium text-foreground">Start</label><input type="time" value={form.start_time} onChange={e => setForm({...form, start_time: e.target.value})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" required /></div>
               <div><label className="mb-1.5 block text-sm font-medium text-foreground">End</label><input type="time" value={form.end_time} onChange={e => setForm({...form, end_time: e.target.value})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" required /></div>
             </div>
-            <div><label className="mb-1.5 block text-sm font-medium text-foreground">Slot Duration (min)</label><input type="number" value={form.slot_duration_minutes} onChange={e => setForm({...form, slot_duration_minutes: parseInt(e.target.value)})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" min={5} /></div>
-            <div><label className="mb-1.5 block text-sm font-medium text-foreground">Max per Slot</label><input type="number" value={form.max_students_per_slot} onChange={e => setForm({...form, max_students_per_slot: parseInt(e.target.value)})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" min={1} /></div>
+            <div><label className="mb-1.5 block text-sm font-medium text-foreground">Slot Duration (min)</label><input type="number" value={form.slot_duration_minutes} onChange={e => setForm({...form, slot_duration_minutes: Math.max(5, parseInt(e.target.value, 10) || 15)})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" min={5} /></div>
+            <div><label className="mb-1.5 block text-sm font-medium text-foreground">Max per Slot</label><input type="number" value={form.max_students_per_slot} onChange={e => setForm({...form, max_students_per_slot: Math.max(1, parseInt(e.target.value, 10) || 1)})} className="w-full rounded-lg border border-input bg-card px-4 py-3 text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" min={1} /></div>
           </div>
           <button type="submit" disabled={submitting} className="rounded-lg gradient-primary px-6 py-2.5 font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">{submitting ? "Creating..." : "Create Queue"}</button>
         </motion.form>

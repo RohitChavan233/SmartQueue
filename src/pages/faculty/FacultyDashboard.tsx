@@ -7,11 +7,14 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 
 const COLORS = ["hsl(var(--primary))", "hsl(var(--success))", "hsl(var(--warning))", "hsl(var(--info))", "hsl(var(--destructive))"];
 
+type StatusChartItem = { name: string; value: number };
+type HourlyChartItem = { hour: string; count: number };
+
 export default function FacultyDashboard() {
   const { user } = useAuth();
   const [stats, setStats] = useState({ queues: 0, students: 0, pending: 0 });
-  const [statusData, setStatusData] = useState<any[]>([]);
-  const [hourlyData, setHourlyData] = useState<any[]>([]);
+  const [statusData, setStatusData] = useState<StatusChartItem[]>([]);
+  const [hourlyData, setHourlyData] = useState<HourlyChartItem[]>([]);
 
   useEffect(() => {
     if (!user) return;

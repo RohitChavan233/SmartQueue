@@ -3,30 +3,40 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
+import type { Tables } from "@/integrations/supabase/types";
+
+type ProfileRow = Tables<"profiles">;
+
 export default function StudentProfile() {
   const { user } = useAuth();
-  const [profile, setProfile] = useState<any>(null);
+  const [profile, setProfile] = useState<Partial<ProfileRow>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!user) return;
-    supabase.from("profiles").select("*").eq("user_id", user.id).single()
-      .then(({ data }) => { setProfile(data); setLoading(false); });
+    supabase.from("profiles").select("*").eq("user_id", user.id).maybeSingle()
+      .then(({ data, error }) => {
+        if (error) toast.error("Failed to load profile");
+        setProfile(data || { user_id: user.id, email: user.email || "" });
+        setLoading(false);
+      });
   }, [user]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !profile) return;
+    if (!user) return;
     setSaving(true);
-    const { error } = await supabase.from("profiles").update({
-      full_name: profile.full_name,
-      course: profile.course,
-      year: profile.year,
-      department: profile.department,
-      roll_no: profile.roll_no,
-      contact: profile.contact,
-    }).eq("user_id", user.id);
+    const { error } = await supabase.from("profiles").upsert({
+      user_id: user.id,
+      email: profile.email || user.email || null,
+      full_name: profile.full_name || null,
+      course: profile.course || null,
+      year: profile.year || null,
+      department: profile.department || null,
+      roll_no: profile.roll_no || null,
+      contact: profile.contact || null,
+    }, { onConflict: "user_id" });
     if (error) toast.error(error.message);
     else toast.success("Profile updated! ✅");
     setSaving(false);

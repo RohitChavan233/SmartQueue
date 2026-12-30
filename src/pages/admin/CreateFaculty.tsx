@@ -25,8 +25,9 @@ export default function CreateFaculty() {
         toast.success("Faculty account created! 🎉");
         setForm({ email: "", password: "", full_name: "", department: "" });
       }
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to create faculty");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to create faculty";
+      toast.error(message);
     }
     setSubmitting(false);
   };

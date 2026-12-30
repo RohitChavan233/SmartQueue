@@ -4,9 +4,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Ticket, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import type { Tables } from "@/integrations/supabase/types";
+
+type BookingWithQueue = Tables<"bookings"> & { queues: Tables<"queues"> | null };
+
 export default function BookingHistory() {
   const { user } = useAuth();
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<BookingWithQueue[]>([]);
   const [feedbackSet, setFeedbackSet] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
@@ -14,7 +18,7 @@ export default function BookingHistory() {
     if (!user) return;
     const fetch = async () => {
       const { data } = await supabase.from("bookings").select("*, queues(*)").eq("student_id", user.id).in("status", ["completed", "cancelled", "no_show"]).order("created_at", { ascending: false });
-      setBookings(data || []);
+      setBookings((data as BookingWithQueue[]) || []);
       const { data: fb } = await supabase.from("feedback_ratings").select("booking_id").eq("student_id", user.id);
       setFeedbackSet(new Set((fb || []).map(f => f.booking_id)));
       setLoading(false);

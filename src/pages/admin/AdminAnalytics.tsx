@@ -6,11 +6,15 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 
 const COLORS = ["hsl(var(--primary))", "hsl(var(--success))", "hsl(var(--warning))", "hsl(var(--info))", "hsl(var(--destructive))"];
 
+type StatusChartItem = { name: string; value: number };
+type HourlyChartItem = { hour: string; count: number };
+type DailyTrendItem = { date: string; count: number };
+
 export default function AdminAnalytics() {
   const [stats, setStats] = useState({ totalBookings: 0, totalQueues: 0, totalStudents: 0, totalFaculty: 0 });
-  const [statusData, setStatusData] = useState<any[]>([]);
-  const [hourlyData, setHourlyData] = useState<any[]>([]);
-  const [dailyTrend, setDailyTrend] = useState<any[]>([]);
+  const [statusData, setStatusData] = useState<StatusChartItem[]>([]);
+  const [hourlyData, setHourlyData] = useState<HourlyChartItem[]>([]);
+  const [dailyTrend, setDailyTrend] = useState<DailyTrendItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
